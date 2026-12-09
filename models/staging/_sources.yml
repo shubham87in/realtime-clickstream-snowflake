@@ -1,0 +1,12 @@
+version: 2
+
+sources:
+  - name: events
+    description: Raw events landed by Snowpipe (see snowflake/setup.sql). Used when use_raw_table is true.
+    schema: raw
+    tables:
+      - name: raw_events
+        loaded_at_field: ingested_at
+        freshness:
+          warn_after: {count: 10, period: minute}
+          error_after: {count: 60, period: minute}

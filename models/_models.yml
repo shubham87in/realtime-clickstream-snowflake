@@ -1,0 +1,46 @@
+version: 2
+
+models:
+  - name: stg_events
+    description: Deduplicated events with payload fields extracted. One row per event_id.
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: event_name
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [app_open, project_create, query_run, app_switch, feature_search, dashboard_publish]
+      - name: ingested_at
+        description: When the event reached the warehouse. Always at or after event_ts.
+
+  - name: int_sessionized_events
+    description: Events with a session_id (30-minute inactivity timeout) and the next event per user.
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: session_id
+        data_tests: [not_null]
+
+  - name: fct_sessions
+    description: One row per session with ordered funnel milestones.
+    columns:
+      - name: session_id
+        data_tests: [unique, not_null]
+      - name: duration_seconds
+        data_tests: [not_null]
+
+  - name: fct_funnel_daily
+    description: Daily ordered funnel app_open → project_create → query_run → dashboard_publish.
+    columns:
+      - name: session_date
+        data_tests: [unique, not_null]
+
+  - name: fct_navigation_friction
+    description: App switches and how often they are followed by a feature search within 2 minutes.
+
+  - name: fct_event_lateness
+    description: Arrival lateness by event date, used to size lookback windows.
+    columns:
+      - name: event_date
+        data_tests: [unique, not_null]
