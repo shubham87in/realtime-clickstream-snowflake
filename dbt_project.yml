@@ -1,0 +1,32 @@
+name: clickstream
+version: "1.0.0"
+config-version: 2
+profile: clickstream
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+
+vars:
+  session_timeout_minutes: 30
+  search_after_switch_seconds: 120
+  funnel_steps: ["app_open", "project_create", "query_run", "dashboard_publish"]
+  target_lag: "1 minute"          # freshness of the Snowflake dynamic tables that serve dashboards
+  dt_warehouse: "CLICKSTREAM_WH"
+
+models:
+  clickstream:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: table
+    marts:
+      +materialized: table
+
+seeds:
+  clickstream:
+    +column_types:
+      event_ts: timestamp
+      ingested_at: timestamp
+      payload: varchar
