@@ -18,3 +18,7 @@ jobs:
         run: python scripts/generate_events.py && git diff --exit-code seeds
       - name: Build and test (DuckDB)
         run: make build
+      - name: Build and test both paths (dynamic-table + incremental)
+        run: make build-incremental
+      - name: Replay late arrivals; incremental must match full path
+        run: make replay-check

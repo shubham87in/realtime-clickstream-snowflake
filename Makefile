@@ -1,4 +1,4 @@
-.PHONY: install data build snowflake freshness
+.PHONY: install data build build-incremental replay replay-check snowflake freshness
 
 install:
 	pip install -r requirements.txt
@@ -8,6 +8,18 @@ data:
 
 build:
 	dbt seed --profiles-dir . && dbt build --profiles-dir .
+
+# Both paths side by side: dynamic-table marts plus the incremental variants, with equivalence tests.
+build-incremental:
+	dbt seed --profiles-dir . && dbt build --profiles-dir . --vars '{enable_incremental_path: true}'
+
+# Replay the seed as live arrivals and compare lookback policies (writes reports/incremental_replay.md, ~8 min).
+replay:
+	python scripts/replay_late_arrivals.py --all --cadence-hours 6 --write reports/incremental_replay.md
+
+# CI gate: with the default lookback policy the incremental path must match the full path exactly.
+replay-check:
+	python scripts/replay_late_arrivals.py --policy max --cadence-hours 24 --check
 
 snowflake:
 	pip install dbt-snowflake

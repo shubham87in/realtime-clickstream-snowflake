@@ -3,7 +3,7 @@ clickstream:
   outputs:
     duckdb:
       type: duckdb
-      path: clickstream.duckdb
+      path: "{{ env_var('CLICKSTREAM_DUCKDB_PATH', 'clickstream.duckdb') }}"
       threads: 4
     snowflake:
       type: snowflake
