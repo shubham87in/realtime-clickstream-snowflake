@@ -33,7 +33,7 @@ On Snowflake every intermediate and mart model is a **dynamic table**: marts car
 ## Engineering choices worth a look
 
 - **Dedupe before anything else.** Delivery is at-least-once, so `stg_events` keeps the first delivery per `event_id` (`row_number()` over ingestion time). About 1% of the seed rows are duplicates.
-- **Sessionize on event time, not arrival time.** A late event is slotted into the session it belongs to. With dynamic tables, Snowflake recomputes affected rows when it arrives. With incremental models, use a lookback at least as long as the p99 lateness that `fct_event_lateness` reports.
+- **Sessionize on event time, not arrival time.** A late event is slotted into the session it belongs to. With dynamic tables, Snowflake recomputes affected rows when it arrives. With incremental models, the lookback has to cover the lateness `fct_event_lateness` reports; [below](#dynamic-tables-vs-incremental) the replay shows what a p99-sized lookback costs in correctness.
 - **Ordered funnel.** A step counts only if it happened after every earlier step in the session, generated from the `funnel_steps` var with Jinja. A singular test asserts the funnel can never widen.
 - **Conservation tests.** Every staged event lands in exactly one session, and no event is ingested before it happened.
 - **Portable JSON parsing.** `json_str()` dispatches to `try_parse_json(...):key::string` on Snowflake (works for VARIANT and VARCHAR), `json_extract_string` on DuckDB, and `->>` on Postgres.
@@ -48,6 +48,8 @@ git clone https://github.com/shubham87in/realtime-clickstream-snowflake && cd re
 python -m venv .venv && source .venv/bin/activate
 make install
 make build        # seeds + models + tests
+make build-incremental   # also build the incremental path + equivalence tests
+make replay       # replay late arrivals, compare lookback policies (~8 min)
 ```
 
 On Snowflake:
@@ -60,6 +62,35 @@ make snowflake                                         # dynamic tables over raw
 
 For a continuous feed, point the Snowflake Kafka connector (Snowpipe Streaming ingestion) at `raw.raw_events`. The dbt layer doesn't change.
 
+## Dynamic tables vs incremental
+
+The sessionization and funnel models also exist as an incremental variant (`models/incremental/`), built only with `--vars '{enable_incremental_path: true}'`. Both paths call the same session and funnel macros (`macros/clickstream_logic.sql`), so they can differ only in how much data they recompute, never in what they compute.
+
+**How the incremental path works.** Each run re-sessionizes events with `event_ts >= max(event_ts already loaded) - lookback`. If a user's last session ended within one session timeout of that boundary, their window is pulled back to that session's start, so it's rebuilt whole. `session_id` is `user_id` + session start time, which stays stable when only part of a user's history is recomputed. Downstream, `fct_sessions_incr` and `fct_funnel_daily_incr` delete and rebuild every `session_date` from the first one the run touched (delete-then-append rather than merge, so a session that a late event merged into an earlier one disappears instead of lingering).
+
+**Lookback sized from `fct_event_lateness`.** `incremental_lookback_policy: max` (default) uses the worst lateness observed so far; `p99` uses the worst daily p99; `incremental_lookback_seconds: <n>` fixes it.
+
+**Why not dbt's `microbatch` strategy?** Microbatch processes independent `event_time` batches (say, one per day) and reprocesses the last N. Sessionization isn't batch-local: whether an event starts a session depends on the user's previous event, and sessions cross midnight, so day batches would cut sessions at the edges. The incremental model keeps microbatch's idea, a lookback in event time, but anchors it per user.
+
+**Replay.** `make replay` feeds the seed in as live arrivals: the warehouse clock advances 6 h per run, each run sees only events ingested before the clock, and at the end the full path is built over the same data and compared ([reports/incremental_replay.md](reports/incremental_replay.md)):
+
+| Lookback | Avg rows re-sessionized / run | Avg rows a full recompute reads / run | Events dropped | Events in wrong session | Funnel days differing | Publish sessions (incr vs full) |
+|---|---:|---:|---:|---:|---:|---|
+| policy=max | 1,087 | 7,623 | 0 of 14,344 | 0 | 0 | 807 vs 807 |
+| policy=p99 | 441 | 7,623 | 65 | 35 | 18 of 28 | 797 vs 807 |
+| fixed 6 h | 324 | 7,623 | 74 | 52 | 23 of 28 | 795 vs 807 |
+
+The p99-sized lookback looks reasonable and does 60% less work, but the ~0.5% of events from offline desktop clients arrive 24–48 h late. Dropping them moves the publish count on 18 of 28 days. CI runs the same replay at a 24 h cadence with the default policy and fails if the incremental path differs from the full path at all (`make replay-check`).
+
+| | Dynamic tables (default) | Incremental (`enable_incremental_path`) |
+|---|---|---|
+| **Freshness** | `target_lag = '1 minute'` on marts; Snowflake schedules refreshes | As fresh as the job schedule plus run time; you own the scheduler |
+| **Late events** | Handled at any lateness: the table is defined by its query, so Snowflake recomputes whatever changed | Correct only within the lookback; anything later is dropped until a `--full-refresh` (schedule one, e.g. weekly) |
+| **Cost** | Warehouse time for every refresh at the target lag; whether a refresh is incremental or full depends on the query (`refresh_mode` in `SHOW DYNAMIC TABLES`) | Re-sessionizes only the lookback window (about 14% of rows per run in the replay with `policy=max`), on a schedule you pick |
+| **Works on** | Snowflake only (other targets build tables) | Any adapter with `delete+insert` and `append` |
+
+Rule of thumb: dynamic tables when dashboards need minute-level freshness and lateness has a long tail; incremental when hourly or daily is fresh enough, you want to control spend per run, and the lookback covers your observed lateness. Credits weren't measured: this repo's CI runs on DuckDB, and the Snowflake side of both paths hasn't been run against a live account yet.
+
 ## Layout
 
 ```
@@ -67,6 +98,9 @@ scripts/generate_events.py   synthetic events with duplicates, late arrivals and
 models/staging               dedupe + JSON parsing, raw source with freshness
 models/intermediate          sessionization (30-min timeout), next-event lookahead
 models/marts                 sessions, daily funnel, navigation friction, lateness
+models/incremental           incremental sessionization + funnel (enable_incremental_path)
+macros/clickstream_logic.sql session/funnel logic shared by both paths, lookback sizing
+scripts/replay_late_arrivals.py  replays arrivals, compares the incremental path with the full path
 tests/                       conservation, monotonic funnel, ingestion-order checks
 snowflake/                   landing table, stage, Snowpipe, load script
 ```
