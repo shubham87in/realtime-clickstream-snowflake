@@ -1,0 +1,28 @@
+version: 2
+
+# Built only with --vars '{enable_incremental_path: true}'. See README "Dynamic tables vs incremental".
+models:
+  - name: int_sessionized_events_incr
+    description: >
+      Incremental sessionization. Each run re-sessionizes events newer than max(event_ts) minus a
+      lookback sized from fct_event_lateness, pulled back per user to the start of the session that
+      straddles the window. session_id is user_id + session start time.
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: session_id
+        data_tests: [not_null]
+      - name: sessionized_at
+        description: run_started_at of the dbt run that last (re)sessionized this event.
+
+  - name: fct_sessions_incr
+    description: Incremental fct_sessions. Rebuilds every session_date from the first date the latest sessionization run touched.
+    columns:
+      - name: session_id
+        data_tests: [unique, not_null]
+
+  - name: fct_funnel_daily_incr
+    description: Incremental fct_funnel_daily, re-aggregating only rebuilt days.
+    columns:
+      - name: session_date
+        data_tests: [unique, not_null]

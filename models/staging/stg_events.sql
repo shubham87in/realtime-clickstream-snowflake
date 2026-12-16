@@ -27,3 +27,7 @@ select
     search_query
 from ranked
 where delivery_number = 1
+{%- if var('ingested_before', none) is not none %}
+  -- replay only: pretend the warehouse has received only what arrived before this instant
+  and ingested_at < cast('{{ var("ingested_before") }}' as timestamp)
+{%- endif %}
