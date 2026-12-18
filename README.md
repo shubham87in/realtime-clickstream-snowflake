@@ -1,5 +1,7 @@
 # Real-Time Clickstream on Snowflake (dbt + Dynamic Tables)
 
+[![ci](https://github.com/shubham87in/realtime-clickstream-snowflake/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shubham87in/realtime-clickstream-snowflake/actions/workflows/ci.yml)
+
 **Product-funnel analytics from raw clickstream: dedupe at-least-once deliveries, sessionize by event time so late events land in the right session, and find where users get lost between apps. Served on Snowflake as dynamic tables with a one-minute target lag.**
 
 This is a public, synthetic rebuild of the kind of clickstream work I've done after a product launch: instrument the product, land events continuously, and answer *"is the new UI intuitive, and where do users drop off?"* The answer here, as in real life, was cross-app navigation.
